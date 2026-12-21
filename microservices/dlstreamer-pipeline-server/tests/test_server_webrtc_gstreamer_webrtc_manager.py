@@ -67,7 +67,24 @@ class TestGStreamerWebRTCManager:
         assert result == gstreamer_webrtc_manager._WebRTCVideoPipeline
         result_jpeg = gstreamer_webrtc_manager._select_webrtcvideo_pipeline_cpu(False, jpeg=True)
         assert result_jpeg == gstreamer_webrtc_manager._WebRTCVideoPipeline_jpeg
-    
+
+    def test_cpu_encoder_openh264_from_env(self, mocker, mock_stream, monkeypatch):
+        monkeypatch.setenv("WEBRTC_CPU_ENCODER", "OpenH264")
+        from src.server.webrtc.gstreamer_webrtc_manager import GStreamerWebRTCManager
+        manager = GStreamerWebRTCManager("http://10.10.10.10:8889")
+        assert manager._select_webrtcvideo_pipeline_cpu(True) == manager._WebRTCVideoPipeline
+        assert manager._select_webrtcvideo_pipeline_cpu(True, jpeg=True) == manager._WebRTCVideoPipeline_jpeg
+        result = manager._get_launch_string(['video/x-raw', 'width=1920', 'height=1080'], "peer1", False)
+        assert "openh264enc complexity=low name=h264enc gop-size=10" in result
+        assert "vp9enc" not in result
+
+    def test_cpu_encoder_unknown_env_uses_vp9(self, mocker, mock_stream, monkeypatch):
+        monkeypatch.setenv("WEBRTC_CPU_ENCODER", "x265")
+        from src.server.webrtc.gstreamer_webrtc_manager import GStreamerWebRTCManager
+        manager = GStreamerWebRTCManager("http://10.10.10.10:8889")
+        assert manager._cpu_encoder == "vp9"
+        assert manager._select_webrtcvideo_pipeline_cpu(True) == manager._WebRTCVideoPipeline_vp9
+
     def test_remove_stream(self, gstreamer_webrtc_manager):
         mock_stream = MagicMock()
         gstreamer_webrtc_manager._streams = {'peer1': mock_stream}

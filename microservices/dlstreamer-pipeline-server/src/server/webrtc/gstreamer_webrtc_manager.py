@@ -3,6 +3,8 @@
 # Copyright (C) 2024-2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 #
+import os
+
 import gi
 
 gi.require_version("Gst", "1.0")
@@ -63,10 +65,21 @@ class GStreamerWebRTCManager:
         " ! whipclientsink signaller::whip-endpoint="
     )
 
+    # Software encoder for CPU buffers, from WEBRTC_CPU_ENCODER: "vp9" (default)
+    # or "openh264". openh264 is much cheaper per frame and, with gop-size, sends
+    # a keyframe every second, so a WHIP subscriber that reconnects recovers.
+    _CPU_ENCODERS = ("vp9", "openh264")
+
     def __init__(self, whip_endpoint):
         self._logger = logging.get_logger("GStreamerWebRTCManager", is_static=True)
         self._whip_endpoint = whip_endpoint
         self._streams = {}
+        self._cpu_encoder = os.getenv("WEBRTC_CPU_ENCODER", "vp9").strip().lower()
+        if self._cpu_encoder not in self._CPU_ENCODERS:
+            self._logger.warning(
+                "Unknown WEBRTC_CPU_ENCODER '{}', expected one of {}; using vp9.".format(
+                    self._cpu_encoder, ", ".join(self._CPU_ENCODERS)))
+            self._cpu_encoder = "vp9"
 
     def _peerid_in_use(self, peer_id):
         if not peer_id:
@@ -134,7 +147,10 @@ class GStreamerWebRTCManager:
         return "! gvawatermark" if not properties else "! gvawatermark displ-cfg={}".format(",".join(properties))
 
     def _select_webrtcvideo_pipeline_cpu(self, vp9enc_present, jpeg=False):
-        # Prefer vp9enc on CPU, fall back to openh264enc when it is not present.
+        # Prefer vp9enc on CPU, fall back to openh264enc when it is not present,
+        # unless WEBRTC_CPU_ENCODER selects openh264.
+        if self._cpu_encoder == "openh264":
+            return self._WebRTCVideoPipeline_jpeg if jpeg else self._WebRTCVideoPipeline
         if vp9enc_present:
             return self._WebRTCVideoPipeline_jpeg_vp9 if jpeg else self._WebRTCVideoPipeline_vp9
         self._logger.warning(
