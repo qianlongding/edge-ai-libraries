@@ -85,6 +85,33 @@ class TestGStreamerWebRTCManager:
         assert manager._cpu_encoder == "vp9"
         assert manager._select_webrtcvideo_pipeline_cpu(True) == manager._WebRTCVideoPipeline_vp9
 
+    @staticmethod
+    def _vah264_manager(mocker, monkeypatch, present):
+        monkeypatch.setenv("WEBRTC_CPU_ENCODER", "vah264")
+        gst = mocker.patch("src.server.webrtc.gstreamer_webrtc_manager.Gst")
+        gst.ElementFactory.find.side_effect = lambda name: MagicMock() if name in present else None
+        from src.server.webrtc.gstreamer_webrtc_manager import GStreamerWebRTCManager
+        return GStreamerWebRTCManager("http://10.10.10.10:8889")
+
+    def test_cpu_encoder_vah264_encodes_on_gpu(self, mocker, mock_stream, monkeypatch):
+        manager = self._vah264_manager(mocker, monkeypatch, {"vah264enc", "vp9enc"})
+        assert manager._cpu_encoder == "vah264"
+        result = manager._get_launch_string(['video/x-raw', 'width=1600', 'height=800'], "peer1", False)
+        assert "videoconvert ! video/x-raw,format=NV12" in result
+        assert "vah264enc name=h264enc key-int-max=10" in result
+        assert "video/x-h264,profile=constrained-baseline" in result
+        assert "openh264enc" not in result and "vp9enc" not in result
+        result_jpeg = manager._get_launch_string(['image/jpeg', 'width=1600', 'height=800'], "peer1", False)
+        assert "jpegdec ! videoconvert ! video/x-raw,format=NV12" in result_jpeg
+        assert "vah264enc name=h264enc key-int-max=10" in result_jpeg
+
+    def test_cpu_encoder_vah264_falls_back_to_openh264(self, mocker, mock_stream, monkeypatch):
+        manager = self._vah264_manager(mocker, monkeypatch, {"vp9enc"})
+        result = manager._get_launch_string(['video/x-raw', 'width=1600', 'height=800'], "peer1", False)
+        assert "openh264enc complexity=low name=h264enc gop-size=10" in result
+        assert "vah264enc" not in result and "vp9enc" not in result
+        assert manager._select_webrtcvideo_pipeline_cpu(True, jpeg=True) == manager._WebRTCVideoPipeline_jpeg
+
     def test_remove_stream(self, gstreamer_webrtc_manager):
         mock_stream = MagicMock()
         gstreamer_webrtc_manager._streams = {'peer1': mock_stream}

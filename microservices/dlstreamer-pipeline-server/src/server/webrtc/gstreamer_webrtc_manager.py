@@ -65,10 +65,32 @@ class GStreamerWebRTCManager:
         " ! whipclientsink signaller::whip-endpoint="
     )
 
-    # Software encoder for CPU buffers, from WEBRTC_CPU_ENCODER: "vp9" (default)
-    # or "openh264". openh264 is much cheaper per frame and, with gop-size, sends
-    # a keyframe every second, so a WHIP subscriber that reconnects recovers.
-    _CPU_ENCODERS = ("vp9", "openh264")
+    # Intel GPU encoder for CPU buffers (WEBRTC_CPU_ENCODER=vah264): vah264enc
+    # uploads the frames to the GPU media engine, which encodes them at a far
+    # higher quality per bit than openh264enc and at almost no CPU cost.
+    # key-int-max matches openh264enc's gop-size, and constrained baseline is
+    # the H.264 profile every WebRTC browser decodes.
+    _WebRTCVideoPipeline_vah264 = (
+        " ! videoconvert ! video/x-raw,format=NV12 {gvawatermark} "
+        " ! vah264enc name=h264enc key-int-max=10 "
+        " ! video/x-h264,profile=constrained-baseline "
+        " ! h264parse "
+        " ! whipclientsink signaller::whip-endpoint="
+    )
+    _WebRTCVideoPipeline_jpeg_vah264 = (
+        " ! jpegdec ! videoconvert ! video/x-raw,format=NV12 {gvawatermark} "
+        " ! vah264enc name=h264enc key-int-max=10 "
+        " ! video/x-h264,profile=constrained-baseline "
+        " ! h264parse "
+        " ! whipclientsink signaller::whip-endpoint="
+    )
+
+    # Encoder for CPU buffers, from WEBRTC_CPU_ENCODER: "vp9" (default),
+    # "openh264", or "vah264". openh264 is much cheaper per frame than vp9 and,
+    # with gop-size, sends a keyframe every second, so a WHIP subscriber that
+    # reconnects recovers. vah264 encodes on the Intel GPU and falls back to
+    # openh264 on hosts without vah264enc.
+    _CPU_ENCODERS = ("vp9", "openh264", "vah264")
 
     def __init__(self, whip_endpoint):
         self._logger = logging.get_logger("GStreamerWebRTCManager", is_static=True)
@@ -146,9 +168,17 @@ class GStreamerWebRTCManager:
         ]
         return "! gvawatermark" if not properties else "! gvawatermark displ-cfg={}".format(",".join(properties))
 
-    def _select_webrtcvideo_pipeline_cpu(self, vp9enc_present, jpeg=False):
+    def _select_webrtcvideo_pipeline_cpu(self, vp9enc_present, jpeg=False, vah264enc_present=False):
         # Prefer vp9enc on CPU, fall back to openh264enc when it is not present,
-        # unless WEBRTC_CPU_ENCODER selects openh264.
+        # unless WEBRTC_CPU_ENCODER selects openh264 or vah264.
+        if self._cpu_encoder == "vah264":
+            if vah264enc_present:
+                return self._WebRTCVideoPipeline_jpeg_vah264 if jpeg else self._WebRTCVideoPipeline_vah264
+            self._logger.warning(
+                "WEBRTC_CPU_ENCODER=vah264 but vah264enc is not available, "
+                "falling back to openh264enc for encoding."
+            )
+            return self._WebRTCVideoPipeline_jpeg if jpeg else self._WebRTCVideoPipeline
         if self._cpu_encoder == "openh264":
             return self._WebRTCVideoPipeline_jpeg if jpeg else self._WebRTCVideoPipeline
         if vp9enc_present:
@@ -198,7 +228,8 @@ class GStreamerWebRTCManager:
                     video_pipeline = self._select_webrtcvideo_pipeline_cpu(vp9enc_present, jpeg=True)
             # CPU buffers with jpeg input
             else:
-                video_pipeline = self._select_webrtcvideo_pipeline_cpu(vp9enc_present, jpeg=True)
+                video_pipeline = self._select_webrtcvideo_pipeline_cpu(
+                    vp9enc_present, jpeg=True, vah264enc_present=bool(vah264enc_present))
         else:
             # GPU buffers with raw video input
             if is_gpu and buffer_type == "VAMemory":
@@ -220,7 +251,8 @@ class GStreamerWebRTCManager:
                     video_pipeline = self._select_webrtcvideo_pipeline_cpu(vp9enc_present)
             # CPU buffers with raw video input
             else:
-                video_pipeline = self._select_webrtcvideo_pipeline_cpu(vp9enc_present)
+                video_pipeline = self._select_webrtcvideo_pipeline_cpu(
+                    vp9enc_present, vah264enc_present=bool(vah264enc_present))
         video_pipeline = video_pipeline.format(gvawatermark=watermark_stage)
         pipeline_launch = " {} {} ".format(s_src, video_pipeline)
         pipeline_launch = (
