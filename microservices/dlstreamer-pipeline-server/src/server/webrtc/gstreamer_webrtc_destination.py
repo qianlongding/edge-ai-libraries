@@ -89,10 +89,14 @@ class GStreamerWebRTCDestination(AppDestination):
                                        int(self._frame_size*self._cache_length))
         encoder = webrtc_pipeline.get_by_name("h264enc")
         if self.bitrate and encoder:
-            # if encoder has the bitrate property, set it
+            # if encoder has the bitrate property, set it. The request's
+            # bitrate is in kbit/s, which vah264enc takes as it is, while
+            # openh264enc's bitrate is in bit/s.
             if encoder.find_property("bitrate") is not None:
-                self._logger.debug("Setting bitrate to {} for WebRTC stream".format(self.bitrate))
-                encoder.set_property("bitrate", self.bitrate)
+                factory = encoder.get_factory()
+                scale = 1000 if factory is not None and factory.get_name() == "openh264enc" else 1
+                self._logger.debug("Setting bitrate to {} kbps for WebRTC stream".format(self.bitrate))
+                encoder.set_property("bitrate", self.bitrate * scale)
         self._app_src.connect('need-data', self._on_need_data)
         self._app_src.connect('enough-data', self._on_enough_data)
 

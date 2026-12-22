@@ -94,6 +94,18 @@ class TestGStreamerWebRTCDestination:
         mock_app_src.connect.assert_any_call('enough-data', gstreamer_webrtc_destination._on_enough_data)
         mock_webrtc_pipeline.get_by_name.assert_called_once_with("h264enc")
 
+    @pytest.mark.parametrize("factory_name, expected", [("openh264enc", 4096000), ("vah264enc", 4096)])
+    def test_set_app_src_bitrate_units(self, gstreamer_webrtc_destination, factory_name, expected):
+        # The request's bitrate is in kbit/s; openh264enc takes bit/s.
+        mock_encoder = MagicMock()
+        mock_encoder.get_factory.return_value.get_name.return_value = factory_name
+        mock_webrtc_pipeline = MagicMock()
+        mock_webrtc_pipeline.get_by_name.return_value = mock_encoder
+        gstreamer_webrtc_destination.bitrate = 4096
+        gstreamer_webrtc_destination._frame_size = 1000
+        gstreamer_webrtc_destination.set_app_src(MagicMock(), mock_webrtc_pipeline)
+        mock_encoder.set_property.assert_called_once_with("bitrate", expected)
+
     def test_push_buffer_keeps_source_cadence(self, gstreamer_webrtc_destination, mock_pipeline, Gst, mocker):
         mock_clock = MagicMock()
         gstreamer_webrtc_destination._clock = mock_clock
